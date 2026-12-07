@@ -79,6 +79,27 @@
     #expect(response.headers[.location] == "https://example.org/orders/1")
   }
 
+  @Test func negotiatesPlainUTF8AndJSONStringRepresentations() async throws {
+    let router = Router()
+    let message = "café \"☕\""
+    router.get("/text") { request, context in
+      try SundayHTTP.response(
+        message, status: .created, for: request, context: context,
+        mediaTypes: ["text/plain; charset=utf-8", "application/json"]
+      )
+    }
+    try await Application(router: router).test(.router) { client in
+      let plain = try await client.execute(uri: "/text", method: .get, headers: [.accept: "text/plain"])
+      #expect(plain.status == .created)
+      #expect(plain.headers[.contentType] == "text/plain; charset=utf-8")
+      #expect(Array(plain.body.readableBytesView) == Array(message.utf8))
+      let json = try await client.execute(uri: "/text", method: .get, headers: [.accept: "application/json"])
+      #expect(try JSONDecoder().decode(String.self, from: Data(json.body.readableBytesView)) == message)
+      let rejected = try await client.execute(uri: "/text", method: .get, headers: [.accept: "image/png"])
+      #expect(rejected.status == .notAcceptable)
+    }
+  }
+
   @Test func declaredEntityMediaParametersAreEnforced() async throws {
     let router = Router()
     router.post("/value") { request, context in

@@ -146,8 +146,13 @@
       case _ where media.isJSON:
         response = try context.responseEncoder.encode(value, from: request, context: context)
       default:
-        guard let data = value as? Data else { throw HTTPError(.internalServerError) }
-        response = Response(status: status, body: .init(byteBuffer: .init(bytes: data)))
+        if media.essence == "text/plain", let text = value as? String {
+          response = Response(status: status, body: .init(byteBuffer: .init(string: text)))
+        }
+        else {
+          guard let data = value as? Data else { throw HTTPError(.internalServerError) }
+          response = Response(status: status, body: .init(byteBuffer: .init(bytes: data)))
+        }
       }
       response.status = status
       response.headers[.contentType] = selected
