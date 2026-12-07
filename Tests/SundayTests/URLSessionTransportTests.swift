@@ -792,6 +792,44 @@ class URLSessionTransportTests: XCTestCase {
     }
   }
 
+  func testDownloadPreservesSinkErrorsAndKeepsProblemBytesOutOfTheSink() async throws {
+    enum SinkFailure: Error { case full }
+    let testProblem = TestProblem(extra: "download")
+    let problemBody = try JSONEncoder().encode(testProblem)
+    let server = try RoutingHTTPServer(port: .any, localOnly: true) {
+      Path("/file") {
+        GET { _, res in
+          res.send(status: .ok, headers: [HTTP.StdHeaders.contentType: ["application/octet-stream"]], body: Data([0xff]))
+        }
+      }
+      Path("/problem") {
+        GET { _, res in
+          res.send(statusCode: TestProblem.statusCode, headers: [HTTP.StdHeaders.contentType: [MediaType.problem.value]], body: problemBody)
+        }
+      }
+    }
+    let url = try await startTestServer(server)
+    defer { server.stop() }
+    let transport = URLSessionTransport(baseURL: .init(format: url.absoluteString))
+    defer { transport.close() }
+    transport.registerProblem(type: TestProblem.typeURL, problemType: TestProblem.self)
+    do {
+      _ = try await transport.download(spec: OperationSpec<Empty>(method: .get, pathTemplate: "file")) { _ in
+        throw SinkFailure.full
+      }
+      XCTFail("Expected the receiver failure")
+    } catch SinkFailure.full {}
+    do {
+      _ = try await transport.download(spec: OperationSpec<Empty>(method: .get, pathTemplate: "problem")) { _ in
+        XCTFail("Received Problem bytes as file contents")
+      }
+      XCTFail("Expected the registered Problem")
+    } catch let problem as TestProblem {
+      XCTAssertEqual(problem.status, TestProblem.statusCode.rawValue)
+      XCTAssertEqual(problem.extra, "download")
+    }
+  }
+
   func testNilifyResponseWorksWithProblemTypess() async throws {
 
     let testProblem = TestProblem(extra: "Something Extra", instance: URL(string: "id:12345"))

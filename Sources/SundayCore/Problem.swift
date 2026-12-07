@@ -243,10 +243,3 @@ public extension HTTP {
   typealias StatusProblem = GenericProblem
 
 }
-
-
-public extension MediaType {
-
-  static let problem = MediaType(type: .application, tree: .standard, subtype: "problem", suffix: .json)
-
-}

@@ -19,10 +19,16 @@ import Synchronization
 
 // A native I/O bridge. Headers pause body delivery; the execution loop owns adaptation and policy.
 final class URLSessionRequestAttempt: NSObject, URLSessionDataDelegate {
+  // Preserve application sink failures across the transport error mapping.
+  struct ReceiverFailure: Error {
+    let cause: any Error
+  }
+
   private struct State {
     weak var task: URLSessionTask?
     var rejectedResponse: HTTPURLResponse?
     var disposition: (@Sendable (URLSession.ResponseDisposition) -> Void)?
+    var receive: (@Sendable (Data) throws -> Void)?
     var data = Data()
     var completed = false
     var bodyAccepted = false
@@ -60,9 +66,10 @@ final class URLSessionRequestAttempt: NSObject, URLSessionDataDelegate {
     return try await headers.value()
   }
 
-  func acceptBody() {
+  func acceptBody(receive: (@Sendable (Data) throws -> Void)?) {
     let disposition: (@Sendable (URLSession.ResponseDisposition) -> Void)? = state.withLock { state in
       guard !state.completed else { return nil }
+      state.receive = receive
       state.bodyAccepted = true
       defer { state.disposition = nil }
       return state.disposition
@@ -88,6 +95,7 @@ final class URLSessionRequestAttempt: NSObject, URLSessionDataDelegate {
       guard !state.completed else { return nil }
       let completed = state
       state.completed = true
+      state.receive = nil
       state.data = Data()
       state.disposition = nil
       return completed
@@ -131,7 +139,18 @@ final class URLSessionRequestAttempt: NSObject, URLSessionDataDelegate {
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    state.withLock { if !$0.completed { $0.data.append(data) } }
+    let receive = state.withLock { state -> (@Sendable (Data) throws -> Void)? in
+      guard !state.completed else { return nil }
+      if state.receive == nil { state.data.append(data) }
+      return state.receive
+    }
+    do {
+      try receive?(data)
+    }
+    catch {
+      finish(error: ReceiverFailure(cause: error), response: nil)
+      dataTask.cancel()
+    }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

@@ -42,7 +42,7 @@ private struct URLSessionTransportState: Sendable {
 
 // swiftlint:disable type_body_length
 /// URLSession-backed transport shared by generated clients.
-public final class URLSessionTransport: Transport, Sendable {
+public final class URLSessionTransport: DownloadTransport, Sendable {
 
   public static let eventRequestTimeoutInterval: TimeInterval = 15 * 60 // 15 minutes
 
@@ -166,9 +166,9 @@ public final class URLSessionTransport: Transport, Sendable {
     var urlRequest = URLRequest(url: url)
     urlRequest.httpMethod = spec.method.rawValue
     try appendHeaders(spec.headers, to: &urlRequest)
-    try appendAcceptHeader(spec.acceptTypes, to: &urlRequest)
+    try appendAcceptHeader(spec, to: &urlRequest)
 
-    let preparedBody = try spec.prepareBody(mediaTypeEncoders: mediaTypeEncoders)
+    let preparedBody = try await spec.prepareBody(mediaTypeEncoders: mediaTypeEncoders)
     let contentType =
       preparedBody?.contentType ??
       spec.contentTypes?.first { mediaTypeEncoders.supports(for: $0) }
@@ -226,17 +226,24 @@ public final class URLSessionTransport: Transport, Sendable {
 
     try HeaderParameters.encode(headers: headers)
       .forEach { entry in
+        if entry.name.caseInsensitiveCompare(HTTP.StdHeaders.cookie) == .orderedSame {
+          // An explicit Cookie field owns this request even when the session also has stored cookies.
+          urlRequest.httpShouldHandleCookies = false
+        }
         urlRequest.addValue(entry.value, forHTTPHeaderField: entry.name)
       }
   }
 
-  private func appendAcceptHeader(_ acceptTypes: [MediaType]?, to urlRequest: inout URLRequest) throws {
+  private func appendAcceptHeader<T>(_ spec: OperationSpec<T>, to urlRequest: inout URLRequest) throws {
 
-    guard let acceptTypes, !acceptTypes.isEmpty else {
+    guard let acceptTypes = spec.acceptTypes, !acceptTypes.isEmpty else {
       return
     }
 
-    let supportedAcceptTypes = acceptTypes.filter { mediaTypeDecoders.supports(for: $0) }
+    let supportedAcceptTypes = acceptTypes.filter { media in
+      spec.allowsEmptyBinaryResponse || (spec.responseForm != nil && MediaType.wwwFormUrlEncoded ~= media)
+        || mediaTypeDecoders.supports(for: media)
+    }
     if supportedAcceptTypes.isEmpty {
       throw SundayError.requestEncodingFailed(reason: .noSupportedAcceptTypes(acceptTypes))
     }
@@ -261,6 +268,20 @@ public final class URLSessionTransport: Transport, Sendable {
     )
   }
 
+  /// Streams successful response chunks through the configured session and decodes error responses as Problems.
+  public func download<RequestBody: Sendable>(
+    spec: OperationSpec<RequestBody>, receive: @escaping @Sendable (Data) throws -> Void
+  ) async throws -> HTTPURLResponse {
+    let request = try await prepareRequest(spec: spec)
+    let (data, response) = try await session.adaptedData(
+      for: request, requestAdapter: requestAdapter, responseAdapter: responseAdapter, receive: receive
+    )
+    if (400 ..< 600).contains(response.statusCode) {
+      throw parse(error: SundayError.responseValidationFailed(reason: .unacceptableStatusCode(response: response, data: data)))
+    }
+    return response
+  }
+
   public func transportResponse(request: URLRequest) async throws -> HTTPURLResponse {
     try await dataResponse(request: request).1
   }
@@ -273,8 +294,14 @@ public final class URLSessionTransport: Transport, Sendable {
 
   /// Decodes a previously validated response, preserving top-level `Data` results as raw bytes.
   /// Raw bytes do not require a `Content-Type`; structured values use the registered media type decoders.
-  /// Empty bodies still fail, and bodyless statuses require an `Empty` result.
+  /// Bodyless statuses require an `Empty` result.
   public func parse<D: Decodable>(dataResponse: (Data?, HTTPURLResponse)) throws -> D {
+    try parse(dataResponse: dataResponse, allowsEmptyBinaryResponse: false)
+  }
+
+  private func parse<D: Decodable>(
+    dataResponse: (Data?, HTTPURLResponse), responseForm: URLFormSchema? = nil, allowsEmptyBinaryResponse: Bool
+  ) throws -> D {
     let (responseData, response) = dataResponse
 
     guard !emptyDataStatusCodes.contains(response.statusCode) else {
@@ -287,28 +314,32 @@ public final class URLSessionTransport: Transport, Sendable {
       return Empty.instance as! D
     }
 
+    if D.self == Data.self, responseData?.isEmpty == false || allowsEmptyBinaryResponse {
+      // A binary operation can download any media type without decoding it.
+      // swiftlint:disable:next force_cast
+      return (responseData ?? Data()) as! D
+    }
+    let media = response.value(forHTTPHeaderField: HTTP.StdHeaders.contentType).flatMap(MediaType.init(_:))
+    if let responseForm, let media, MediaType.wwwFormUrlEncoded ~= media {
+      do {
+        return try responseForm.decode(D.self, from: responseData ?? Data())
+      }
+      catch {
+        throw SundayError.responseDecodingFailed(reason: .deserializationFailed(contentType: media, error: error))
+      }
+    }
     guard let data = responseData, !data.isEmpty else {
+      if let empty = Empty.instance as? D { return empty }
       throw SundayError.responseDecodingFailed(reason: .noData)
     }
 
-    if D.self == Data.self {
-      // A binary operation can download any media type, including structured documents, without decoding it.
-      // swiftlint:disable:next force_cast
-      return data as! D
-    }
-
-    guard
-      let contentTypeName = response.value(forHTTPHeaderField: HTTP.StdHeaders.contentType),
-      let contentType = MediaType(contentTypeName)
-    else {
+    guard let contentType = media else {
       let badType = response.value(forHTTPHeaderField: HTTP.StdHeaders.contentType) ?? "none"
       throw SundayError.responseDecodingFailed(reason: .invalidContentType(badType))
     }
 
     let mediaTypeDecoder = try mediaTypeDecoders.find(for: contentType)
-
     do {
-
       return try mediaTypeDecoder.decode(D.self, from: data)
 
     }
@@ -376,7 +407,8 @@ public final class URLSessionTransport: Transport, Sendable {
 
       let dataResponse = try await dataResponse(spec: spec)
 
-      let result = try parse(dataResponse: dataResponse) as D
+      let result: D = try parse(dataResponse: dataResponse, responseForm: spec.responseForm,
+                                allowsEmptyBinaryResponse: spec.allowsEmptyBinaryResponse)
 
       return OperationResponse(result: result, response: dataResponse.1)
     }
@@ -412,7 +444,8 @@ public final class URLSessionTransport: Transport, Sendable {
 
       let dataResponse = try await dataResponse(spec: spec)
 
-      return try parse(dataResponse: dataResponse)
+      return try parse(dataResponse: dataResponse, responseForm: spec.responseForm,
+                       allowsEmptyBinaryResponse: spec.allowsEmptyBinaryResponse)
 
     }
     catch {
@@ -486,7 +519,11 @@ public final class URLSessionTransport: Transport, Sendable {
   private func makeEventSource(from request: @escaping @Sendable () async throws -> URLRequest?) -> EventSource {
     return EventSource(queue: requestQueue) { [weak self] headers in
       guard let self else { return nil }
-      guard let request = try await request() else { return nil }
+      guard var request = try await request() else { return nil }
+      var headers = headers
+      if let cursor = headers.removeValue(forKey: HTTP.StdHeaders.lastEventId) {
+        request.setValue(cursor.first, forHTTPHeaderField: HTTP.StdHeaders.lastEventId)
+      }
       let updatedRequest =
         request
           .adding(httpHeaders: headers)

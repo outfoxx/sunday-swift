@@ -47,13 +47,19 @@ public struct OperationSpec<RequestBody: Sendable>: Sendable {
   /// Selected complete security alternative; provider registration remains application-owned.
   public let security: [SecurityBinding]?
 
+  /// Whether the response schema permits an empty binary entity at a body-bearing status.
+  public let allowsEmptyBinaryResponse: Bool
+
+  /// Field types for a declared URL-encoded response representation.
+  public let responseForm: URLFormSchema?
+
   private let parameterValidation: (@Sendable () throws -> Void)?
 
   private let prepareRequestBody: @Sendable (
     RequestBody?,
     [MediaType]?,
     MediaTypeEncoders
-  ) throws -> PreparedRequestBody?
+  ) async throws -> PreparedRequestBody?
 
   /// Creates an operation request specification.
   public init(
@@ -66,12 +72,14 @@ public struct OperationSpec<RequestBody: Sendable>: Sendable {
     acceptTypes: [MediaType]? = nil,
     headers: Parameters? = nil,
     security: [SecurityBinding]? = nil,
+    responseForm: URLFormSchema? = nil,
+    allowsEmptyBinaryResponse: Bool = false,
     parameterValidation: (@Sendable () throws -> Void)? = nil,
     prepareBody: @escaping @Sendable (
       RequestBody?,
       [MediaType]?,
       MediaTypeEncoders
-    ) throws -> PreparedRequestBody?
+    ) async throws -> PreparedRequestBody?
   ) {
     self.method = method
     self.pathTemplate = pathTemplate
@@ -82,6 +90,8 @@ public struct OperationSpec<RequestBody: Sendable>: Sendable {
     self.acceptTypes = acceptTypes
     self.headers = headers
     self.security = security
+    self.responseForm = responseForm
+    self.allowsEmptyBinaryResponse = allowsEmptyBinaryResponse
     self.parameterValidation = parameterValidation
     self.prepareRequestBody = prepareBody
   }
@@ -99,8 +109,8 @@ public struct OperationSpec<RequestBody: Sendable>: Sendable {
     }
   }
 
-  func prepareBody(mediaTypeEncoders: MediaTypeEncoders) throws -> PreparedRequestBody? {
-    try prepareRequestBody(body, contentTypes, mediaTypeEncoders)
+  func prepareBody(mediaTypeEncoders: MediaTypeEncoders) async throws -> PreparedRequestBody? {
+    try await prepareRequestBody(body, contentTypes, mediaTypeEncoders)
   }
 
 }
@@ -120,7 +130,11 @@ public extension OperationSpec where RequestBody: Encodable {
     acceptTypes: [MediaType]? = nil,
     headers: Parameters? = nil,
     security: [SecurityBinding]? = nil,
+    responseForm: URLFormSchema? = nil,
+    allowsEmptyBinaryResponse: Bool = false,
     parameterValidation: (@Sendable () throws -> Void)? = nil,
+    rawBody: Bool = false,
+    multipart: MultipartFormSchema? = nil,
     requestValidation: (@Sendable (RequestBody) throws -> Void)? = nil
   ) {
     self.init(
@@ -133,22 +147,33 @@ public extension OperationSpec where RequestBody: Encodable {
       acceptTypes: acceptTypes,
       headers: headers,
       security: security,
+      responseForm: responseForm,
+      allowsEmptyBinaryResponse: allowsEmptyBinaryResponse,
       parameterValidation: parameterValidation
     ) { body, contentTypes, mediaTypeEncoders in
       guard let body else {
         return nil
       }
-      guard let contentType = contentTypes?.first(where: { mediaTypeEncoders.supports(for: $0) }) else {
+      let contentType = contentTypes?.first { media in
+        if multipart != nil && media.type == .multipart && media.subtype == "form-data" { return true }
+        return rawBody ? (media.type != .any && media.subtype != "*") : mediaTypeEncoders.supports(for: media)
+      }
+      guard let contentType else {
         throw SundayError.requestEncodingFailed(reason: .noSupportedContentTypes(contentTypes ?? []))
       }
       do {
         try requestValidation?(body)
+        if let multipart, contentType.type == .multipart && contentType.subtype == "form-data" {
+          let entity = try await multipart.encode(body)
+          return .data(entity.data, contentType: contentType.with(entity.boundary, forParameter: "boundary"))
+        }
       }
       catch {
         if isRequestCancellation(error) { throw error }
         throw SundayError.requestEncodingFailed(reason: .serializationFailed(contentType: contentType, error: error))
       }
-      let data = try mediaTypeEncoders.find(for: contentType).encode(body)
+      let encoder = try rawBody ? DataEncoder.default : mediaTypeEncoders.find(for: contentType)
+      let data = try encoder.encode(body)
       return .data(data, contentType: contentType)
     }
   }
@@ -169,6 +194,8 @@ public extension OperationSpec where RequestBody == StreamingBody {
     acceptTypes: [MediaType]? = nil,
     headers: Parameters? = nil,
     security: [SecurityBinding]? = nil,
+    responseForm: URLFormSchema? = nil,
+    allowsEmptyBinaryResponse: Bool = false,
     parameterValidation: (@Sendable () throws -> Void)? = nil
   ) -> OperationSpec<StreamingBody> {
     OperationSpec<StreamingBody>(
@@ -181,6 +208,8 @@ public extension OperationSpec where RequestBody == StreamingBody {
       acceptTypes: acceptTypes,
       headers: headers,
       security: security,
+      responseForm: responseForm,
+      allowsEmptyBinaryResponse: allowsEmptyBinaryResponse,
       parameterValidation: parameterValidation
     ) { body, contentTypes, _ in
       guard let body else {
@@ -288,6 +317,28 @@ public struct NilableOperation<
   /// Executes the operation and returns the native transport response.
   public func transportResponse() async throws -> TransportType.Response {
     try await operation.transportResponse()
+  }
+
+}
+
+
+extension Operation where ResponseBody == Data, TransportType: DownloadTransport {
+
+  /// Receives raw bytes incrementally. Transport chunks may split or combine server writes.
+  @discardableResult
+  public func download(receive: @escaping @Sendable (Data) throws -> Void) async throws -> TransportType.Response {
+    try await transport.download(spec: spec, receive: receive)
+  }
+
+}
+
+
+extension NilableOperation where ResponseBody == Data, TransportType: DownloadTransport {
+
+  /// Receives raw bytes incrementally, propagating HTTP errors as in response().
+  @discardableResult
+  public func download(receive: @escaping @Sendable (Data) throws -> Void) async throws -> TransportType.Response {
+    try await operation.download(receive: receive)
   }
 
 }

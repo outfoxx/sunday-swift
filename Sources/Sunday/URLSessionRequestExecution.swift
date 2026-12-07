@@ -23,15 +23,19 @@ extension URLSession {
   }
 
   func adaptedData(
-    for request: URLRequest, requestAdapter: (any RequestAdapter)?, responseAdapter: (any ResponseAdapter)?
+    for request: URLRequest, requestAdapter: (any RequestAdapter)?, responseAdapter: (any ResponseAdapter)?,
+    receive: (@Sendable (Data) throws -> Void)? = nil
   ) async throws -> (Data, HTTPURLResponse) {
     let (attempt, response) = try await executeAdapted(
-      for: request, requestAdapter: requestAdapter, responseAdapter: responseAdapter
+      for: request, requestAdapter: requestAdapter, responseAdapter: responseAdapter, receive: receive
     ) { attempt in
       (attempt, try await attempt.receiveHeaders(in: self))
     }
     do {
       return try await (attempt.collectBody(), response)
+    }
+    catch let error as URLSessionRequestAttempt.ReceiverFailure {
+      throw error.cause
     }
     catch {
       throw transportError(error, for: attempt)
@@ -66,6 +70,7 @@ extension URLSession {
 
   private func executeAdapted<Body>(
     for request: URLRequest, requestAdapter: (any RequestAdapter)?, responseAdapter: (any ResponseAdapter)?,
+    receive: (@Sendable (Data) throws -> Void)? = nil,
     send: (URLSessionRequestAttempt) async throws -> (Body, URLResponse)
   ) async throws -> (Body, HTTPURLResponse) {
     var prepared = request
@@ -103,7 +108,7 @@ extension URLSession {
             attempt.cancel()
             return .next(next)
           }
-          attempt.acceptBody()
+          attempt.acceptBody(receive: (400 ..< 600).contains(response.statusCode) ? nil : receive)
           return .response(body, response)
         }
         catch { attempt.cancel(); throw error }

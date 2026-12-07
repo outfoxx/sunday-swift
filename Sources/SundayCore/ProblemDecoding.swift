@@ -92,7 +92,7 @@ public enum ProblemDecoding {
 
   // A JSON tree retains numeric lexemes in extensions while applying HTTP defaults
   // before the application's configured decoder constructs a registered subtype.
-  static func contextualJSON(_ data: Data, status: Int) throws -> (Data, String) {
+  package static func contextualJSON(_ data: Data, status: Int) throws -> (Data, String) {
     guard case .object(var fields) = try PotentJSON.JSONSerialization.json(from: data) else {
       throw DecodingError.typeMismatch([String: AnyValue].self,
         .init(codingPath: [], debugDescription: "Expected a Problem object"))

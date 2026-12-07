@@ -38,6 +38,21 @@ class HeaderParametersTests: XCTestCase {
     )
   }
 
+  func testOperationCookiesPreserveExistingHeadersAndEscapeEachElement() throws {
+    let headers = try ParameterValues.headers(
+      headers: ["cookie": "existing=one", "X-Test": "test"],
+      cookies: [
+        "repeat": try ParameterValues.encode(["a=b", "x;y"]),
+        "packed": try ParameterValues.encode(["a,b", "+"]),
+        "absent": nil,
+      ],
+      packedCookies: ["packed"]
+    )
+    XCTAssertEqual(headers?["cookie"] as? String, "existing=one; packed=a%2Cb,%2B; repeat=a%3Db; repeat=x%3By")
+    XCTAssertEqual(headers?["X-Test"] as? String, "test")
+    XCTAssertNil(try ParameterValues.headers(headers: nil, cookies: ["absent": nil]))
+  }
+
   func testEncodingStringValues() throws {
 
     let headers = try HeaderParameters.encode(headers: ["test": ["header"]])

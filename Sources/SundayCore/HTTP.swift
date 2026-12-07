@@ -19,18 +19,6 @@ import Foundation
 
 public struct HTTP {
 
-  public enum Method: String, Sendable {
-    case options = "OPTIONS"
-    case get = "GET"
-    case head = "HEAD"
-    case post = "POST"
-    case put = "PUT"
-    case patch = "PATCH"
-    case delete = "DELETE"
-    case trace = "TRACE"
-    case connect = "CONNECT"
-  }
-
   public enum StatusCode: Int, Codable, ExpressibleByIntegerLiteral, Sendable {
     case `continue` = 100
     case switchingProtocols = 101
@@ -128,45 +116,5 @@ public struct HTTP {
     .gatewayTimeout: "Gateway Timeout",
     .httpVersionNotSupported: "Http Version Not Supported",
   ]
-
-  public struct Header: Equatable {
-    var name: String
-    var value: String
-  }
-
-  public typealias HeaderList = [Header]
-  public typealias Headers = [String: [String]]
-  public typealias RawHeaders = [(name: String, value: Data)]
-  public typealias Version = (major: Int, minor: Int)
-
-  public enum StdHeaders {
-
-    public static let accept = "accept"
-    public static let authorization = "authorization"
-    public static let connection = "connection"
-    public static let contentLength = "content-length"
-    public static let contentType = "content-type"
-    public static let location = "location"
-    public static let server = "server"
-    public static let transferEncoding = "transfer-encoding"
-    public static let userAgent = "user-agent"
-    public static let cookie = "cookie"
-    public static let setCookie = "set-cookie"
-    public static let expect = "expect"
-
-  }
-
-}
-
-
-public typealias Parameters = [String: (any Sendable)?]
-
-
-public extension URL {
-
-  enum Scheme: String {
-    case http
-    case https
-  }
 
 }

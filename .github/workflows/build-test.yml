@@ -12,6 +12,16 @@ env:
 
 jobs:
 
+  build-core-linux:
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build portable model runtime
+      run: swift build --target SundayCore
+    - name: Test the server trait
+      run: swift test --traits HummingbirdServer --filter SundayHummingbirdTests
+
   check-build-test:
     runs-on: macos-26
 
@@ -51,7 +61,7 @@ jobs:
         swiftlint lint --reporter json > .build/swiftlint.json
 
     - name: Build/Test
-      run: set -o pipefail && swift test --enable-code-coverage --sanitize undefined | xcbeautify
+      run: set -o pipefail && swift test --traits HummingbirdServer --enable-code-coverage --sanitize undefined | xcbeautify
 
     - name: Convert Coverage
       run: xcrun llvm-cov show -instr-profile=.build/debug/codecov/default.profdata .build/debug/SundayPackageTests.xctest/Contents/MacOS/SundayPackageTests > .build/coverage.report

@@ -155,7 +155,8 @@ public actor EventSource { // swiftlint:disable:this type_body_length
   ///   - eventTimeoutCheckInterval: Frequency that event timeouts are checked. Defaults to
   ///     `EventSource.eventTimeoutCheckIntervalDefault`.
   ///   - dataEventStreamFactory: Factory method for data event streams. It is provided a map of HTTP
-  ///     headers that should be included in the generated request.
+  ///     headers that should be included in the generated request. A field with zero values clears
+  ///     that header from a prepared request.
   ///
   public init(
     queue: DispatchQueue = .global(qos: .default),
@@ -327,7 +328,8 @@ public actor EventSource { // swiftlint:disable:this type_body_length
     headers[HTTP.StdHeaders.accept] = [MediaType.eventStream.value]
 
     if let lastEventId {
-      headers[HTTP.StdHeaders.lastEventId] = [lastEventId]
+      // An empty list clears a cursor supplied by the original request.
+      headers[HTTP.StdHeaders.lastEventId] = lastEventId.isEmpty ? [] : [lastEventId]
     }
 
     return headers

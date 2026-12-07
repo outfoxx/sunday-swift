@@ -25,6 +25,29 @@ SPM dependency declaration:
 ```
 
 
+Shared models on Linux and macOS
+--------------------------------
+
+Use the `SundayCore` library product for a generated models target. It provides
+model validation, PATCH operations, Problem types and description helpers. Client
+and server targets can depend on that same models target. Existing clients can
+continue to depend on the `Sunday` product and use `import Sunday`.
+
+Hummingbird servers
+-------------------
+
+Enable the `HummingbirdServer` trait on your SwiftPM dependency for
+`swift/hummingbird` output and add the `SundayHummingbird` library product
+to the server target. A local development checkout looks like this:
+
+```swift
+.package(path: "../sunday-swift", traits: [.defaults, "HummingbirdServer"])
+```
+
+Client and model consumers keep their existing dependency declaration.
+`SundayServer` provides the in-process client testing API.
+[Server setup and runtime policies](documentation/Hummingbird.md)
+
 Environment-aware credentials
 -----------------------------
 

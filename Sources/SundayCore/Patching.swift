@@ -379,15 +379,3 @@ extension KeyedEncodingContainer {
   }
 
 }
-
-
-// MARK: MediaType Extensions
-
-public extension MediaType {
-
-  /// JSON Patch media type.
-  static let jsonPatch = MediaType(type: .application, tree: .standard, subtype: "json-patch", suffix: .json)
-  /// JSON Merge Patch media type.
-  static let mergePatch = MediaType(type: .application, tree: .standard, subtype: "merge-patch", suffix: .json)
-
-}

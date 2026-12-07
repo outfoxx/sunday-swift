@@ -543,6 +543,26 @@ class EventSourceTests: XCTestCase {
     await eventSource.close()
   }
 
+  func testEmptyEventIDClearsResumeCursor() async throws {
+    let reconnect = expectation(description: "reconnect after empty id")
+    let connections = Mutex(0)
+    let source = EventSource { headers in
+      let attempt = connections.withLock { count in
+        defer { count += 1 }
+        return count
+      }
+      if attempt == 0 {
+        return Self.dataEventStream(data: "id: saved\ndata: first\n\nid:\ndata: second\n\nretry: 0\n\n")
+      }
+      XCTAssertEqual(headers[HTTP.StdHeaders.lastEventId], [])
+      reconnect.fulfill()
+      return nil
+    }
+    await source.connect()
+    await fulfillment(of: [reconnect], timeout: 5)
+    await source.close()
+  }
+
   func testReconnectClearsPartialEventData() async throws {
 
     let messageX = expectation(description: "message")

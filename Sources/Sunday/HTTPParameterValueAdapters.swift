@@ -31,6 +31,86 @@ public enum ParameterValues {
     try httpParameterValue(value)
   }
 
+  /// Packs a form-style query list into a single comma-delimited field.
+  public static func commaDelimited(_ value: (any Sendable)?) throws -> (any Sendable)? {
+    try delimited(value, separator: ",")
+  }
+
+  /// Packs a pipe-delimited query array using the URI-encoded separator.
+  public static func pipeDelimited(_ value: (any Sendable)?) throws -> (any Sendable)? {
+    try delimited(value, separator: "%7C")
+  }
+
+  /// Packs a space-delimited query array using the URI-encoded separator.
+  public static func spaceDelimited(_ value: (any Sendable)?) throws -> (any Sendable)? {
+    try delimited(value, separator: "%20")
+  }
+
+  private static func delimited(_ value: (any Sendable)?, separator: String) throws -> (any Sendable)? {
+    guard let value else { return nil }
+    guard let array = value as? HTTPParameterArrayAdapter else {
+      throw ParameterValueError.unsupportedParameterType(typeName: String(reflecting: type(of: value)))
+    }
+    let items = try array.httpParameterValues.map(encodedComponent)
+    if separator == "%7C", items.contains(where: { $0.contains(separator) }) {
+      throw ParameterValueError.ambiguousDelimiter
+    }
+    let components = separator == "%20" ? items.map { $0.replacingOccurrences(of: "%20", with: "+") } : items
+    return DelimitedQuery(items: components, separator: separator)
+  }
+
+  /// Adds ordinary operation cookies to the request headers. Omitted cookies add no header.
+  public static func headers(
+    headers: Parameters?, cookies: Parameters, packedCookies: Set<String> = []
+  ) throws -> Parameters? {
+    var pairs: [String] = []
+    for (name, value) in cookies.sorted(by: { $0.key < $1.key }) {
+      guard let value else { continue }
+      let key = percentEncode(name)
+      if let array = value as? HTTPParameterArrayAdapter {
+        let items = try array.httpParameterValues.map(encodedComponent)
+        if packedCookies.contains(name) {
+          pairs.append(key + "=" + items.joined(separator: ","))
+        }
+        else {
+          pairs += items.map { key + "=" + $0 }
+        }
+      }
+      else {
+        pairs.append(key + "=" + (try encodedComponent(value)))
+      }
+    }
+    guard !pairs.isEmpty else { return headers }
+    var result = headers ?? [:]
+    let cookieKey = result.keys.first { $0.caseInsensitiveCompare("Cookie") == .orderedSame } ?? "Cookie"
+    if let existing = result[cookieKey] ?? nil {
+      guard let raw = existing as? String else {
+        throw ParameterValueError.unsupportedParameterType(typeName: String(reflecting: type(of: existing)))
+      }
+      if !raw.isEmpty { pairs.insert(raw, at: 0) }
+    }
+    result[cookieKey] = pairs.joined(separator: "; ")
+    return result
+  }
+
+  private static func encodedComponent(_ value: any Sendable) throws -> String {
+    guard let scalar = value as? any LosslessStringConvertible else {
+      throw ParameterValueError.unsupportedParameterType(typeName: String(reflecting: type(of: value)))
+    }
+    return percentEncode(scalar.description)
+  }
+
+  static func percentEncode(_ value: String) -> String {
+    value.addingPercentEncoding(withAllowedCharacters: CharacterSet(
+      charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )) ?? ""
+  }
+
+}
+
+struct DelimitedQuery: WWWFormURLEncoder.ParameterValue {
+  let items: [String]
+  let separator: String
 }
 
 protocol HTTPParameterValue: Sendable {}
@@ -154,5 +234,8 @@ public enum ParameterValueError: Error, Sendable {
 
   /// The value cannot be represented as a Sunday request parameter.
   case unsupportedParameterType(typeName: String)
+
+  /// A list item contains the same encoded pipe used to separate items.
+  case ambiguousDelimiter
 
 }

@@ -51,7 +51,8 @@ struct RequestSecurity: Sendable {
         result.setValue(credential, forHTTPHeaderField: transport.name)
       case .query: result.url = try settingQuery(result.url, name: transport.name, value: credential)
       case .cookie:
-        let values = cookies(result).filter { $0.0 != transport.name } + [(transport.name, encode(credential))]
+        let encoded = ParameterValues.percentEncode(credential)
+        let values = cookies(result).filter { $0.0 != transport.name } + [(transport.name, encoded)]
         result.setValue(values.map { $0.0 + "=" + $0.1 }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
       }
     }
@@ -104,17 +105,10 @@ struct RequestSecurity: Sendable {
           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw TokenProviderError() }
     parts.percentEncodedQuery = (
       queryEntries(url).filter { $0.name != name }.map(\.raw) +
-        [encode(name) + "=" + encode(value)]
+        [ParameterValues.percentEncode(name) + "=" + ParameterValues.percentEncode(value)]
     ).joined(separator: "&")
     guard let result = parts.url else { throw TokenProviderError() }
     return result
-  }
-
-  private func encode(_ value: String) -> String {
-    value.addingPercentEncoding(withAllowedCharacters: CharacterSet(
-      charactersIn:
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-    )) ?? ""
   }
 
 }

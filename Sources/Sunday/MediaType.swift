@@ -299,3 +299,18 @@ extension MediaType: CustomStringConvertible, LosslessStringConvertible {
   }
 
 }
+
+public extension MediaType {
+
+  static let problem = MediaType(type: .application, tree: .standard, subtype: "problem", suffix: .json)
+
+}
+
+public extension MediaType {
+
+  /// JSON Patch media type.
+  static let jsonPatch = MediaType(type: .application, tree: .standard, subtype: "json-patch", suffix: .json)
+  /// JSON Merge Patch media type.
+  static let mergePatch = MediaType(type: .application, tree: .standard, subtype: "merge-patch", suffix: .json)
+
+}

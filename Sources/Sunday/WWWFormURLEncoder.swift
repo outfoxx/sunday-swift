@@ -159,6 +159,9 @@ public struct WWWFormURLEncoder: MediaTypeEncoder {
   public func encodeQueryComponent(fromKey key: String, value: (any ParameterValue)?) throws -> [String] {
     var components: [String] = []
 
+    if let packed = value as? DelimitedQuery {
+      return [Self.encodeURIComponent(key) + "=" + packed.items.joined(separator: packed.separator)]
+    }
     if let dictionary = value as? HTTPParameterDictionaryAdapter {
       for nestedKey in dictionary.httpParameterValues.keys.sorted(by: <) {
         let nestedValue = dictionary.httpParameterValues[nestedKey] ?? nil
@@ -180,16 +183,8 @@ public struct WWWFormURLEncoder: MediaTypeEncoder {
       components.append(Self.encodeURIComponent(key) + "=" + Self.encodeURIComponent(dateEncoding.encode(value: date)))
     }
     else if let value = value as? NSNumber {
-      if CFGetTypeID(value) == CFBooleanGetTypeID() {
-        components
-          .append(
-            Self.encodeURIComponent(key) + "=" + Self
-              .encodeURIComponent(boolEncoding.encode(value: value.boolValue))
-          )
-      }
-      else {
-        components.append(Self.encodeURIComponent(key) + "=" + Self.encodeURIComponent("\(value)"))
-      }
+      let string = encodeNumber(value)
+      components.append(Self.encodeURIComponent(key) + "=" + Self.encodeURIComponent(string))
     }
     else if let bool = value as? Bool {
       components.append(Self.encodeURIComponent(key) + "=" + Self.encodeURIComponent(boolEncoding.encode(value: bool)))
@@ -205,6 +200,13 @@ public struct WWWFormURLEncoder: MediaTypeEncoder {
     }
 
     return components
+  }
+
+  private func encodeNumber(_ value: NSNumber) -> String {
+    if CFGetTypeID(value) == CFBooleanGetTypeID() {
+      return boolEncoding.encode(value: value.boolValue)
+    }
+    return value.stringValue
   }
 
   private static func scalarString(_ value: AnyFormParameterValue) throws -> String {

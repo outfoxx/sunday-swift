@@ -47,6 +47,9 @@ enum HeaderParameters {
 
   private static func encode(header: String, parameter: Any) throws -> [String] {
 
+    if let adapter = parameter as? HTTPParameterArrayAdapter {
+      return try adapter.httpParameterValues.map { try encode(header: header, value: $0) }
+    }
     if let array = parameter as? [Any] {
       return try array.map { try encode(header: header, value: $0) }
     }
